@@ -1,0 +1,29 @@
+{
+  "name": "plugoframework",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "node build.js",
+    "dev": "nodemon build.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LoanRoze/PlugoFramework.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/LoanRoze/PlugoFramework/issues"
+  },
+  "homepage": "https://github.com/LoanRoze/PlugoFramework#readme",
+  "description": "",
+  "dependencies": {
+    "autoprefixer": "^10.4.22",
+    "cssnano": "^7.1.2",
+    "postcss": "^8.5.6"
+  }
+  
+}
