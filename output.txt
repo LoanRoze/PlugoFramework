@@ -1,0 +1,1791 @@
+Voici le contenu de votre dossier ./
+|------------------------------------------------------------------------|
+
+File : .gitignore
+Path : .\.gitignore
+Weight : 0.21ko
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Build output
+dist/
+plugo.css
+plugo.min.css
+
+# System
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.local
+.env.*.local
+
+|------------------------------------------------------------------------|
+
+Directory : .vscode/
+Path : .\.vscode
+
+|------------------------------------------------------------------------|
+
+File : settings.json
+Path : .\.vscode\settings.json
+Weight : 0.19ko
+
+{
+    "files.exclude": {
+        "node_modules": false,
+        ".vscode": false,
+        ".gitignore": false,
+        "package-lock.json": false,
+        "package.json": false
+    }
+}
+|------------------------------------------------------------------------|
+
+File : build.js
+Path : .\build.js
+Weight : 4.23ko
+
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath, pathToFileURL } from 'url';
+import postcss from 'postcss';
+import autoprefixer from 'autoprefixer';
+import cssnano from 'cssnano';
+
+import { generateColorRootVars, generateColorUtilities, generateDarkModeBlock } from './generators/colors.js';
+import { generateTypography } from './generators/typography.js';
+import { generateContainer, generateGrid, generateBreakpointsGrid } from './generators/layout.js';
+import { generateSpacingUtilities } from './generators/spacing.js';
+
+// --- Helpers ---------------------------------------------------------------
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DIST_DIR = path.join(__dirname, 'dist');
+const SRC_DIR = path.join(__dirname, 'src');
+
+function ensureDist() {
+  if (!fs.existsSync(DIST_DIR)) fs.mkdirSync(DIST_DIR, { recursive: true });
+}
+
+function loadOptionalCssFiles(list, folder) {
+  let css = '';
+  const included = [];
+  for (const name of list || []) {
+    const file = path.join(SRC_DIR, folder, `${name}.css`);
+    if (fs.existsSync(file)) {
+      css += `/* ${folder}/${name}.css */\n` + fs.readFileSync(file, 'utf-8') + '\n\n';
+      included.push(name);
+    }
+  }
+  return { css, included };
+}
+
+// --- Main build -----------------------------------------------------------
+async function runBuild() {
+  console.log('Starting Plugo build...');
+
+  const configPath = path.join(__dirname, 'plugo.config.js');
+  if (!fs.existsSync(configPath)) {
+    console.error('plugo.config.js not found.');
+    process.exit(1);
+  }
+
+  const configUrl = pathToFileURL(configPath).href;
+  const cfgModule = await import(configUrl + `?t=${Date.now()}`);
+  const config = cfgModule.default || cfgModule.config || cfgModule;
+
+  ensureDist();
+
+  const parts = [];
+
+  // --- Base / reset
+  const resetFile = path.join(SRC_DIR, 'base', 'reset.css');
+  if (fs.existsSync(resetFile)) parts.push(fs.readFileSync(resetFile, 'utf-8'));
+
+  // --- Colors
+  const colors = config.theme?.colors || {};
+  parts.push('/* Colors variables */\n' + generateColorRootVars(colors));
+  parts.push('/* Color utilities */\n' + generateColorUtilities(colors));
+  if (config.darkMode) parts.push(generateDarkModeBlock(colors));
+
+  // --- Typography
+  parts.push('/* Typography */\n' + generateTypography(config.theme.typography || { main: 'sans-serif', headlines: 'sans-serif' }, config.theme.spacing));
+
+  // --- Layout
+  const layout = config.theme.layout || {};
+  parts.push('/* Container */\n' + generateContainer(layout.container || '100%'));
+  parts.push('/* Grid */\n' + generateGrid(layout.cols || 12));
+  parts.push(generateBreakpointsGrid(layout.cols || 12, layout.breakpoints || {}));
+
+  // --- Spacing
+  const spacing = config.theme.spacing || { baseUnit: '16px', ratioLineHeight: 1 };
+  parts.push('/* Spacing utilities */\n' + generateSpacingUtilities(spacing.baseUnit, 8, layout.breakpoints || {}));
+
+  // --- Components & Utilities
+  const comps = loadOptionalCssFiles(config.components, 'components');
+  const utils = loadOptionalCssFiles(config.utilities, 'utilities');
+  parts.push('/* Components */\n' + comps.css);
+  parts.push('/* Utilities */\n' + utils.css);
+
+  // --- Concat final CSS
+  const finalCss = parts.join('\n');
+
+  // --- Write readable file
+  const readablePath = path.join(DIST_DIR, 'plugo.css');
+  fs.writeFileSync(readablePath, finalCss, 'utf8');
+
+  // --- PostCSS pipeline
+  const result = await postcss([autoprefixer, cssnano]).process(finalCss, { from: undefined });
+  const minPath = path.join(DIST_DIR, 'plugo.min.css');
+  fs.writeFileSync(minPath, result.css, 'utf8');
+
+  // --- Report
+  const statsReport = {
+    componentsIncluded: comps.included,
+    utilitiesIncluded: utils.included,
+    readableSize: `${(fs.statSync(readablePath).size / 1024).toFixed(2)} KB`,
+    minifiedSize: `${(fs.statSync(minPath).size / 1024).toFixed(2)} KB`,
+  };
+
+  console.log('\nBuild finished. Report:');
+  console.log(JSON.stringify(statsReport, null, 2));
+  console.log('\nFiles created:');
+  console.log(' -', readablePath);
+  console.log(' -', minPath);
+}
+
+runBuild().catch(err => { console.error('Build failed:', err); process.exit(1); });
+|------------------------------------------------------------------------|
+
+File : consigne.md
+Path : .\consigne.md
+Weight : 3.56ko
+
+# 🧩 Exercice : Créez l’outil de build du framework **Plugo**
+
+L’objectif de cet exercice est de créer **un outil de build Node.js** capable de générer automatiquement le **code CSS du framework Plugo** à partir d’un fichier de configuration `plugo.config.js`.
+
+---
+
+## 🎯 Objectif
+
+À partir du fichier suivant :
+
+```js
+const config = {
+    darkMode: false,
+    theme: {
+        colors: {
+            primary: '#6e52f7',
+            success: '#78ffcb',
+            warning: '#ffdb63',
+            danger: '#ff5e78'
+        },
+        typography: {
+            main: 'Arial, sans-serif',
+            headlines: 'Verdana, sans-serif'
+        },
+        layout: {
+            container: '900px',
+            cols: 12,
+            breakpoints: {
+                sm: '500px',
+                md: '768px',
+                lg: '1024px',
+                xl: '1280px',
+            }
+        },
+        spacing: {
+            baseUnit: '16px',
+            ratioLineHeight: '1.25',
+        },
+        transition: {
+            duration: '300ms',
+            type: 'ease'
+        }
+    },
+    components: ['button', 'card', 'alert'],
+    utilities: ['flex', 'spacing', 'color', 'image']
+}
+
+export default config;
+```
+
+Vous devez construire un outil en Node.js capable de **générer automatiquement le code CSS complet** du framework.
+
+---
+
+## 🧱 Contraintes et règles
+
+### 🎨 Thème
+
+- Les **couleurs** définies dans `theme.colors` doivent être déclinées automatiquement en **version claire** et **version sombre** grâce à une fonction JS (par exemple, en ajustant la luminosité).
+- Si `darkMode = true`, le build doit générer les variantes de couleurs en dark mode.
+- Les teintes `light` et `dark` ne sont **pas configurables** : elles doivent être définies par défaut dans votre script.
+
+### 🖋️ Typographie
+
+- La propriété `typography.main` s’applique à tout le contenu général.
+- La propriété `typography.headlines` s’applique uniquement aux balises de titre `<h1>` à `<h6>`.
+
+### 📐 Layout
+
+- `layout.container` : définit la largeur maximale des conteneurs.
+- `layout.cols` : définit le **nombre de colonnes maximum** dans la grille responsive.
+- `layout.breakpoints` : utilisé pour générer les **préfixes de classes responsives** de la grille et des classes utilitaires (ex. `.md:col-6`, `lg:mt`...).
+
+### 📏 Spacing
+
+- `spacing.baseUnit` sert d’unité de référence pour les espacements et marges.
+- `spacing.ratioLineHeight` définit le ratio appliqué à la taille de la typographie pour les hauteurs de ligne (ex. `1.25` → `line-height: 125%`).
+
+### ⚙️ Components & Utilities
+
+- Les listes `components` et `utilities` indiquent **les fichiers CSS à inclure** dans le build.
+- Si un élément n’est pas présent (ex. `card`), **aucun code CSS** lié à ce composant/utilitaire ne doit être généré.
+
+---
+
+## 🧾 Sortie attendue
+
+L’outil doit produire deux fichiers :
+
+- `plugo.css` → version lisible et commentée.
+- `plugo.min.css` → version minifiée par `postcss` pour la production.
+
+Le CSS généré doit être préfixé par `autoprefixer`.
+
+---
+
+## 💡 Indications techniques
+
+- Utiliser **Node.js** avec le **module natif `fs`**.
+- Le script de build peut être exécuté via la commande :
+  ```bash
+  npm run build
+  ```
+- Le fichier de configuration `plugo.config.js` devra être importé et interprété dynamiquement.
+- Structure libre, mais votre code doit être **modulaire** (ex. une fonction `generateColors()`, une `generateGrid()`, etc.).
+
+---
+
+## ✅ Bonus
+
+Générer un **rapport de build** (ex. nombre de classes produites, taille du fichier final).
+
+|------------------------------------------------------------------------|
+
+Directory : dist/
+Path : .\dist
+
+|------------------------------------------------------------------------|
+
+File : plugo.css
+Path : .\dist\plugo.css
+Weight : 12.54ko
+
+/* reset.css - minimal reset */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+  font-size: 16px;
+}
+
+body {
+  font-family: Arial, sans-serif; /* sera surchargé par votre typography main */
+  line-height: 1.25;             /* ratio par défaut */
+  background-color: #fff;
+  color: #000;
+}
+
+img, picture, video, canvas, svg {
+  display: block;
+  max-width: 100%;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+a {
+  text-decoration: none;
+  color: inherit;
+}
+
+/* Colors variables */
+:root {
+  --primary: #6e52f7;
+  --primary-light: #7e5eff;
+  --primary-dark: #5e46d2;
+  --success: #78ffcb;
+  --success-light: #8affe9;
+  --success-dark: #66d9ad;
+  --warning: #ffdb63;
+  --warning-light: #fffc72;
+  --warning-dark: #d9ba54;
+  --danger: #ff5e78;
+  --danger-light: #ff6c8a;
+  --danger-dark: #d95066;
+}
+
+
+/* Color utilities */
+.text-primary { color: var(--primary) !important; }
+.bg-primary { background-color: var(--primary) !important; }
+.border-primary { border-color: var(--primary) !important; }
+.text-success { color: var(--success) !important; }
+.bg-success { background-color: var(--success) !important; }
+.border-success { border-color: var(--success) !important; }
+.text-warning { color: var(--warning) !important; }
+.bg-warning { background-color: var(--warning) !important; }
+.border-warning { border-color: var(--warning) !important; }
+.text-danger { color: var(--danger) !important; }
+.bg-danger { background-color: var(--danger) !important; }
+.border-danger { border-color: var(--danger) !important; }
+
+
+/* Typography */
+body {
+  font-family: Arial, sans-serif;
+  line-height: 1.25;
+}
+
+h1,h2,h3,h4,h5,h6 {
+  font-family: Verdana, sans-serif;
+}
+
+
+/* Container */
+.container {
+  max-width: 900px;
+  margin-left: auto;
+  margin-right: auto;
+  width: 100%;
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+
+
+/* Grid */
+.row { display: flex; flex-wrap: wrap; }
+
+.col-1 { flex: 0 0 8.333333333333332%; max-width: 8.333333333333332%; }
+.col-2 { flex: 0 0 16.666666666666664%; max-width: 16.666666666666664%; }
+.col-3 { flex: 0 0 25%; max-width: 25%; }
+.col-4 { flex: 0 0 33.33333333333333%; max-width: 33.33333333333333%; }
+.col-5 { flex: 0 0 41.66666666666667%; max-width: 41.66666666666667%; }
+.col-6 { flex: 0 0 50%; max-width: 50%; }
+.col-7 { flex: 0 0 58.333333333333336%; max-width: 58.333333333333336%; }
+.col-8 { flex: 0 0 66.66666666666666%; max-width: 66.66666666666666%; }
+.col-9 { flex: 0 0 75%; max-width: 75%; }
+.col-10 { flex: 0 0 83.33333333333334%; max-width: 83.33333333333334%; }
+.col-11 { flex: 0 0 91.66666666666666%; max-width: 91.66666666666666%; }
+.col-12 { flex: 0 0 100%; max-width: 100%; }
+
+
+@media (min-width: 500px) {
+  .sm\:col-1 { flex: 0 0 8.333333333333332%; max-width: 8.333333333333332%; }
+  .sm\:col-2 { flex: 0 0 16.666666666666664%; max-width: 16.666666666666664%; }
+  .sm\:col-3 { flex: 0 0 25%; max-width: 25%; }
+  .sm\:col-4 { flex: 0 0 33.33333333333333%; max-width: 33.33333333333333%; }
+  .sm\:col-5 { flex: 0 0 41.66666666666667%; max-width: 41.66666666666667%; }
+  .sm\:col-6 { flex: 0 0 50%; max-width: 50%; }
+  .sm\:col-7 { flex: 0 0 58.333333333333336%; max-width: 58.333333333333336%; }
+  .sm\:col-8 { flex: 0 0 66.66666666666666%; max-width: 66.66666666666666%; }
+  .sm\:col-9 { flex: 0 0 75%; max-width: 75%; }
+  .sm\:col-10 { flex: 0 0 83.33333333333334%; max-width: 83.33333333333334%; }
+  .sm\:col-11 { flex: 0 0 91.66666666666666%; max-width: 91.66666666666666%; }
+  .sm\:col-12 { flex: 0 0 100%; max-width: 100%; }
+}
+
+@media (min-width: 768px) {
+  .md\:col-1 { flex: 0 0 8.333333333333332%; max-width: 8.333333333333332%; }
+  .md\:col-2 { flex: 0 0 16.666666666666664%; max-width: 16.666666666666664%; }
+  .md\:col-3 { flex: 0 0 25%; max-width: 25%; }
+  .md\:col-4 { flex: 0 0 33.33333333333333%; max-width: 33.33333333333333%; }
+  .md\:col-5 { flex: 0 0 41.66666666666667%; max-width: 41.66666666666667%; }
+  .md\:col-6 { flex: 0 0 50%; max-width: 50%; }
+  .md\:col-7 { flex: 0 0 58.333333333333336%; max-width: 58.333333333333336%; }
+  .md\:col-8 { flex: 0 0 66.66666666666666%; max-width: 66.66666666666666%; }
+  .md\:col-9 { flex: 0 0 75%; max-width: 75%; }
+  .md\:col-10 { flex: 0 0 83.33333333333334%; max-width: 83.33333333333334%; }
+  .md\:col-11 { flex: 0 0 91.66666666666666%; max-width: 91.66666666666666%; }
+  .md\:col-12 { flex: 0 0 100%; max-width: 100%; }
+}
+
+@media (min-width: 1024px) {
+  .lg\:col-1 { flex: 0 0 8.333333333333332%; max-width: 8.333333333333332%; }
+  .lg\:col-2 { flex: 0 0 16.666666666666664%; max-width: 16.666666666666664%; }
+  .lg\:col-3 { flex: 0 0 25%; max-width: 25%; }
+  .lg\:col-4 { flex: 0 0 33.33333333333333%; max-width: 33.33333333333333%; }
+  .lg\:col-5 { flex: 0 0 41.66666666666667%; max-width: 41.66666666666667%; }
+  .lg\:col-6 { flex: 0 0 50%; max-width: 50%; }
+  .lg\:col-7 { flex: 0 0 58.333333333333336%; max-width: 58.333333333333336%; }
+  .lg\:col-8 { flex: 0 0 66.66666666666666%; max-width: 66.66666666666666%; }
+  .lg\:col-9 { flex: 0 0 75%; max-width: 75%; }
+  .lg\:col-10 { flex: 0 0 83.33333333333334%; max-width: 83.33333333333334%; }
+  .lg\:col-11 { flex: 0 0 91.66666666666666%; max-width: 91.66666666666666%; }
+  .lg\:col-12 { flex: 0 0 100%; max-width: 100%; }
+}
+
+@media (min-width: 1280px) {
+  .xl\:col-1 { flex: 0 0 8.333333333333332%; max-width: 8.333333333333332%; }
+  .xl\:col-2 { flex: 0 0 16.666666666666664%; max-width: 16.666666666666664%; }
+  .xl\:col-3 { flex: 0 0 25%; max-width: 25%; }
+  .xl\:col-4 { flex: 0 0 33.33333333333333%; max-width: 33.33333333333333%; }
+  .xl\:col-5 { flex: 0 0 41.66666666666667%; max-width: 41.66666666666667%; }
+  .xl\:col-6 { flex: 0 0 50%; max-width: 50%; }
+  .xl\:col-7 { flex: 0 0 58.333333333333336%; max-width: 58.333333333333336%; }
+  .xl\:col-8 { flex: 0 0 66.66666666666666%; max-width: 66.66666666666666%; }
+  .xl\:col-9 { flex: 0 0 75%; max-width: 75%; }
+  .xl\:col-10 { flex: 0 0 83.33333333333334%; max-width: 83.33333333333334%; }
+  .xl\:col-11 { flex: 0 0 91.66666666666666%; max-width: 91.66666666666666%; }
+  .xl\:col-12 { flex: 0 0 100%; max-width: 100%; }
+}
+
+
+/* Spacing utilities */
+.mt-1 { margin-top: 16px; }
+.mb-1 { margin-bottom: 16px; }
+.ml-1 { margin-left: 16px; }
+.mr-1 { margin-right: 16px; }
+.p-1 { padding: 16px; }
+.mt-2 { margin-top: 32px; }
+.mb-2 { margin-bottom: 32px; }
+.ml-2 { margin-left: 32px; }
+.mr-2 { margin-right: 32px; }
+.p-2 { padding: 32px; }
+.mt-3 { margin-top: 48px; }
+.mb-3 { margin-bottom: 48px; }
+.ml-3 { margin-left: 48px; }
+.mr-3 { margin-right: 48px; }
+.p-3 { padding: 48px; }
+.mt-4 { margin-top: 64px; }
+.mb-4 { margin-bottom: 64px; }
+.ml-4 { margin-left: 64px; }
+.mr-4 { margin-right: 64px; }
+.p-4 { padding: 64px; }
+.mt-5 { margin-top: 80px; }
+.mb-5 { margin-bottom: 80px; }
+.ml-5 { margin-left: 80px; }
+.mr-5 { margin-right: 80px; }
+.p-5 { padding: 80px; }
+.mt-6 { margin-top: 96px; }
+.mb-6 { margin-bottom: 96px; }
+.ml-6 { margin-left: 96px; }
+.mr-6 { margin-right: 96px; }
+.p-6 { padding: 96px; }
+.mt-7 { margin-top: 112px; }
+.mb-7 { margin-bottom: 112px; }
+.ml-7 { margin-left: 112px; }
+.mr-7 { margin-right: 112px; }
+.p-7 { padding: 112px; }
+.mt-8 { margin-top: 128px; }
+.mb-8 { margin-bottom: 128px; }
+.ml-8 { margin-left: 128px; }
+.mr-8 { margin-right: 128px; }
+.p-8 { padding: 128px; }
+@media (min-width: 500px) {
+  .sm\:mt-1 { margin-top: 16px; }
+  .sm\:p-1 { padding: 16px; }
+  .sm\:mt-2 { margin-top: 32px; }
+  .sm\:p-2 { padding: 32px; }
+  .sm\:mt-3 { margin-top: 48px; }
+  .sm\:p-3 { padding: 48px; }
+  .sm\:mt-4 { margin-top: 64px; }
+  .sm\:p-4 { padding: 64px; }
+  .sm\:mt-5 { margin-top: 80px; }
+  .sm\:p-5 { padding: 80px; }
+  .sm\:mt-6 { margin-top: 96px; }
+  .sm\:p-6 { padding: 96px; }
+  .sm\:mt-7 { margin-top: 112px; }
+  .sm\:p-7 { padding: 112px; }
+  .sm\:mt-8 { margin-top: 128px; }
+  .sm\:p-8 { padding: 128px; }
+}
+
+@media (min-width: 768px) {
+  .md\:mt-1 { margin-top: 16px; }
+  .md\:p-1 { padding: 16px; }
+  .md\:mt-2 { margin-top: 32px; }
+  .md\:p-2 { padding: 32px; }
+  .md\:mt-3 { margin-top: 48px; }
+  .md\:p-3 { padding: 48px; }
+  .md\:mt-4 { margin-top: 64px; }
+  .md\:p-4 { padding: 64px; }
+  .md\:mt-5 { margin-top: 80px; }
+  .md\:p-5 { padding: 80px; }
+  .md\:mt-6 { margin-top: 96px; }
+  .md\:p-6 { padding: 96px; }
+  .md\:mt-7 { margin-top: 112px; }
+  .md\:p-7 { padding: 112px; }
+  .md\:mt-8 { margin-top: 128px; }
+  .md\:p-8 { padding: 128px; }
+}
+
+@media (min-width: 1024px) {
+  .lg\:mt-1 { margin-top: 16px; }
+  .lg\:p-1 { padding: 16px; }
+  .lg\:mt-2 { margin-top: 32px; }
+  .lg\:p-2 { padding: 32px; }
+  .lg\:mt-3 { margin-top: 48px; }
+  .lg\:p-3 { padding: 48px; }
+  .lg\:mt-4 { margin-top: 64px; }
+  .lg\:p-4 { padding: 64px; }
+  .lg\:mt-5 { margin-top: 80px; }
+  .lg\:p-5 { padding: 80px; }
+  .lg\:mt-6 { margin-top: 96px; }
+  .lg\:p-6 { padding: 96px; }
+  .lg\:mt-7 { margin-top: 112px; }
+  .lg\:p-7 { padding: 112px; }
+  .lg\:mt-8 { margin-top: 128px; }
+  .lg\:p-8 { padding: 128px; }
+}
+
+@media (min-width: 1280px) {
+  .xl\:mt-1 { margin-top: 16px; }
+  .xl\:p-1 { padding: 16px; }
+  .xl\:mt-2 { margin-top: 32px; }
+  .xl\:p-2 { padding: 32px; }
+  .xl\:mt-3 { margin-top: 48px; }
+  .xl\:p-3 { padding: 48px; }
+  .xl\:mt-4 { margin-top: 64px; }
+  .xl\:p-4 { padding: 64px; }
+  .xl\:mt-5 { margin-top: 80px; }
+  .xl\:p-5 { padding: 80px; }
+  .xl\:mt-6 { margin-top: 96px; }
+  .xl\:p-6 { padding: 96px; }
+  .xl\:mt-7 { margin-top: 112px; }
+  .xl\:p-7 { padding: 112px; }
+  .xl\:mt-8 { margin-top: 128px; }
+  .xl\:p-8 { padding: 128px; }
+}
+
+
+/* Components */
+/* components/button.css */
+.btn {
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--transition-duration) var(--transition-type),
+                color var(--transition-duration) var(--transition-type);
+}
+
+.btn-primary { background: var(--color-primary); color: #fff; }
+.btn-success { background: var(--color-success); color: #000; }
+.btn-warning { background: var(--color-warning); color: #000; }
+.btn-danger  { background: var(--color-danger);  color: #fff; }
+
+.btn:hover {
+    filter: brightness(1.1);
+}
+
+
+/* components/card.css */
+.card {
+    background: #fff;
+    border-radius: 10px;
+    padding: 1rem;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+}
+
+.card-title {
+    font-size: 1.25rem;
+    margin-bottom: 0.5rem;
+    font-family: var(--font-headlines);
+}
+
+.card-content {
+    line-height: 1.4;
+}
+
+/* components/alert.css */
+.alert {
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    margin: 0.5rem 0;
+    font-weight: 500;
+}
+
+.alert-primary { background: var(--color-primary-light); color: var(--color-primary-dark); }
+.alert-success { background: var(--color-success-light); color: var(--color-success-dark); }
+.alert-warning { background: var(--color-warning-light); color: var(--color-warning-dark); }
+.alert-danger  { background: var(--color-danger-light);  color: var(--color-danger-dark); }
+
+
+/* Utilities */
+/* utilities/flex.css */
+.flex { display: flex; }
+.inline-flex { display: inline-flex; }
+
+.flex-col { flex-direction: column; }
+.flex-row { flex-direction: row; }
+
+.justify-start { justify-content: flex-start; }
+.justify-center { justify-content: center; }
+.justify-between { justify-content: space-between; }
+.justify-end { justify-content: flex-end; }
+
+.items-start { align-items: flex-start; }
+.items-center { align-items: center; }
+.items-end { align-items: flex-end; }
+
+.gap-xs { gap: calc(var(--spacing-base) * 0.25); }
+.gap-sm { gap: calc(var(--spacing-base) * 0.5); }
+.gap-md { gap: var(--spacing-base); }
+.gap-lg { gap: calc(var(--spacing-base) * 1.5); }
+.gap-xl { gap: calc(var(--spacing-base) * 2); }
+
+/* utilities/spacing.css */
+.mt-1 { margin-top: var(--spacing-base); }
+.mb-1 { margin-bottom: var(--spacing-base); }
+.ml-1 { margin-left: var(--spacing-base); }
+.mr-1 { margin-right: var(--spacing-base); }
+
+.p-1  { padding: var(--spacing-base); }
+.px-1 { padding-left: var(--spacing-base); padding-right: var(--spacing-base); }
+.py-1 { padding-top: var(--spacing-base); padding-bottom: var(--spacing-base); }
+
+/* utilities/color.css */
+.text-primary { color: var(--color-primary); }
+.text-success { color: var(--color-success); }
+.text-warning { color: var(--color-warning); }
+.text-danger  { color: var(--color-danger); }
+
+.bg-primary { background: var(--color-primary); }
+.bg-success { background: var(--color-success); }
+.bg-warning { background: var(--color-warning); }
+.bg-danger  { background: var(--color-danger); }
+
+/* utilities/image.css */
+.img-cover { object-fit: cover; width: 100%; height: 100%; }
+.img-contain { object-fit: contain; width: 100%; height: 100%; }
+.img-rounded { border-radius: 8px; }
+.img-circle { border-radius: 50%; }
+
+
+|------------------------------------------------------------------------|
+
+File : plugo.min.css
+Path : .\dist\plugo.min.css
+Weight : 9.87ko
+
+*{box-sizing:border-box;margin:0;padding:0}body,html{font-size:16px;height:100%}body{background-color:#fff;color:#000}canvas,img,picture,svg,video{display:block;max-width:100%}button,input,select,textarea{font-family:inherit;font-size:inherit;line-height:inherit}a{color:inherit;text-decoration:none}:root{--primary:#6e52f7;--primary-light:#7e5eff;--primary-dark:#5e46d2;--success:#78ffcb;--success-light:#8affe9;--success-dark:#66d9ad;--warning:#ffdb63;--warning-light:#fffc72;--warning-dark:#d9ba54;--danger:#ff5e78;--danger-light:#ff6c8a;--danger-dark:#d95066}.text-primary{color:var(--primary)!important}.bg-primary{background-color:var(--primary)!important}.border-primary{border-color:var(--primary)!important}.text-success{color:var(--success)!important}.bg-success{background-color:var(--success)!important}.border-success{border-color:var(--success)!important}.text-warning{color:var(--warning)!important}.bg-warning{background-color:var(--warning)!important}.border-warning{border-color:var(--warning)!important}.text-danger{color:var(--danger)!important}.bg-danger{background-color:var(--danger)!important}.border-danger{border-color:var(--danger)!important}body{font-family:Arial,sans-serif;line-height:1.25}h1,h2,h3,h4,h5,h6{font-family:Verdana,sans-serif}.container{margin-left:auto;margin-right:auto;max-width:900px;padding-left:1rem;padding-right:1rem;width:100%}.row{display:flex;flex-wrap:wrap}.col-1{flex:0 0 8.333333333333332%;max-width:8.333333333333332%}.col-2{flex:0 0 16.666666666666664%;max-width:16.666666666666664%}.col-3{flex:0 0 25%;max-width:25%}.col-4{flex:0 0 33.33333333333333%;max-width:33.33333333333333%}.col-5{flex:0 0 41.66666666666667%;max-width:41.66666666666667%}.col-6{flex:0 0 50%;max-width:50%}.col-7{flex:0 0 58.333333333333336%;max-width:58.333333333333336%}.col-8{flex:0 0 66.66666666666666%;max-width:66.66666666666666%}.col-9{flex:0 0 75%;max-width:75%}.col-10{flex:0 0 83.33333333333334%;max-width:83.33333333333334%}.col-11{flex:0 0 91.66666666666666%;max-width:91.66666666666666%}.col-12{flex:0 0 100%;max-width:100%}@media (min-width:500px){.sm\:col-1{flex:0 0 8.333333333333332%;max-width:8.333333333333332%}.sm\:col-2{flex:0 0 16.666666666666664%;max-width:16.666666666666664%}.sm\:col-3{flex:0 0 25%;max-width:25%}.sm\:col-4{flex:0 0 33.33333333333333%;max-width:33.33333333333333%}.sm\:col-5{flex:0 0 41.66666666666667%;max-width:41.66666666666667%}.sm\:col-6{flex:0 0 50%;max-width:50%}.sm\:col-7{flex:0 0 58.333333333333336%;max-width:58.333333333333336%}.sm\:col-8{flex:0 0 66.66666666666666%;max-width:66.66666666666666%}.sm\:col-9{flex:0 0 75%;max-width:75%}.sm\:col-10{flex:0 0 83.33333333333334%;max-width:83.33333333333334%}.sm\:col-11{flex:0 0 91.66666666666666%;max-width:91.66666666666666%}.sm\:col-12{flex:0 0 100%;max-width:100%}}@media (min-width:768px){.md\:col-1{flex:0 0 8.333333333333332%;max-width:8.333333333333332%}.md\:col-2{flex:0 0 16.666666666666664%;max-width:16.666666666666664%}.md\:col-3{flex:0 0 25%;max-width:25%}.md\:col-4{flex:0 0 33.33333333333333%;max-width:33.33333333333333%}.md\:col-5{flex:0 0 41.66666666666667%;max-width:41.66666666666667%}.md\:col-6{flex:0 0 50%;max-width:50%}.md\:col-7{flex:0 0 58.333333333333336%;max-width:58.333333333333336%}.md\:col-8{flex:0 0 66.66666666666666%;max-width:66.66666666666666%}.md\:col-9{flex:0 0 75%;max-width:75%}.md\:col-10{flex:0 0 83.33333333333334%;max-width:83.33333333333334%}.md\:col-11{flex:0 0 91.66666666666666%;max-width:91.66666666666666%}.md\:col-12{flex:0 0 100%;max-width:100%}}@media (min-width:1024px){.lg\:col-1{flex:0 0 8.333333333333332%;max-width:8.333333333333332%}.lg\:col-2{flex:0 0 16.666666666666664%;max-width:16.666666666666664%}.lg\:col-3{flex:0 0 25%;max-width:25%}.lg\:col-4{flex:0 0 33.33333333333333%;max-width:33.33333333333333%}.lg\:col-5{flex:0 0 41.66666666666667%;max-width:41.66666666666667%}.lg\:col-6{flex:0 0 50%;max-width:50%}.lg\:col-7{flex:0 0 58.333333333333336%;max-width:58.333333333333336%}.lg\:col-8{flex:0 0 66.66666666666666%;max-width:66.66666666666666%}.lg\:col-9{flex:0 0 75%;max-width:75%}.lg\:col-10{flex:0 0 83.33333333333334%;max-width:83.33333333333334%}.lg\:col-11{flex:0 0 91.66666666666666%;max-width:91.66666666666666%}.lg\:col-12{flex:0 0 100%;max-width:100%}}@media (min-width:1280px){.xl\:col-1{flex:0 0 8.333333333333332%;max-width:8.333333333333332%}.xl\:col-2{flex:0 0 16.666666666666664%;max-width:16.666666666666664%}.xl\:col-3{flex:0 0 25%;max-width:25%}.xl\:col-4{flex:0 0 33.33333333333333%;max-width:33.33333333333333%}.xl\:col-5{flex:0 0 41.66666666666667%;max-width:41.66666666666667%}.xl\:col-6{flex:0 0 50%;max-width:50%}.xl\:col-7{flex:0 0 58.333333333333336%;max-width:58.333333333333336%}.xl\:col-8{flex:0 0 66.66666666666666%;max-width:66.66666666666666%}.xl\:col-9{flex:0 0 75%;max-width:75%}.xl\:col-10{flex:0 0 83.33333333333334%;max-width:83.33333333333334%}.xl\:col-11{flex:0 0 91.66666666666666%;max-width:91.66666666666666%}.xl\:col-12{flex:0 0 100%;max-width:100%}}.mt-1{margin-top:16px}.mb-1{margin-bottom:16px}.ml-1{margin-left:16px}.mr-1{margin-right:16px}.p-1{padding:16px}.mt-2{margin-top:32px}.mb-2{margin-bottom:32px}.ml-2{margin-left:32px}.mr-2{margin-right:32px}.p-2{padding:32px}.mt-3{margin-top:48px}.mb-3{margin-bottom:48px}.ml-3{margin-left:48px}.mr-3{margin-right:48px}.p-3{padding:48px}.mt-4{margin-top:64px}.mb-4{margin-bottom:64px}.ml-4{margin-left:64px}.mr-4{margin-right:64px}.p-4{padding:64px}.mt-5{margin-top:80px}.mb-5{margin-bottom:80px}.ml-5{margin-left:80px}.mr-5{margin-right:80px}.p-5{padding:80px}.mt-6{margin-top:96px}.mb-6{margin-bottom:96px}.ml-6{margin-left:96px}.mr-6{margin-right:96px}.p-6{padding:96px}.mt-7{margin-top:112px}.mb-7{margin-bottom:112px}.ml-7{margin-left:112px}.mr-7{margin-right:112px}.p-7{padding:112px}.mt-8{margin-top:128px}.mb-8{margin-bottom:128px}.ml-8{margin-left:128px}.mr-8{margin-right:128px}.p-8{padding:128px}@media (min-width:500px){.sm\:mt-1{margin-top:16px}.sm\:p-1{padding:16px}.sm\:mt-2{margin-top:32px}.sm\:p-2{padding:32px}.sm\:mt-3{margin-top:48px}.sm\:p-3{padding:48px}.sm\:mt-4{margin-top:64px}.sm\:p-4{padding:64px}.sm\:mt-5{margin-top:80px}.sm\:p-5{padding:80px}.sm\:mt-6{margin-top:96px}.sm\:p-6{padding:96px}.sm\:mt-7{margin-top:112px}.sm\:p-7{padding:112px}.sm\:mt-8{margin-top:128px}.sm\:p-8{padding:128px}}@media (min-width:768px){.md\:mt-1{margin-top:16px}.md\:p-1{padding:16px}.md\:mt-2{margin-top:32px}.md\:p-2{padding:32px}.md\:mt-3{margin-top:48px}.md\:p-3{padding:48px}.md\:mt-4{margin-top:64px}.md\:p-4{padding:64px}.md\:mt-5{margin-top:80px}.md\:p-5{padding:80px}.md\:mt-6{margin-top:96px}.md\:p-6{padding:96px}.md\:mt-7{margin-top:112px}.md\:p-7{padding:112px}.md\:mt-8{margin-top:128px}.md\:p-8{padding:128px}}@media (min-width:1024px){.lg\:mt-1{margin-top:16px}.lg\:p-1{padding:16px}.lg\:mt-2{margin-top:32px}.lg\:p-2{padding:32px}.lg\:mt-3{margin-top:48px}.lg\:p-3{padding:48px}.lg\:mt-4{margin-top:64px}.lg\:p-4{padding:64px}.lg\:mt-5{margin-top:80px}.lg\:p-5{padding:80px}.lg\:mt-6{margin-top:96px}.lg\:p-6{padding:96px}.lg\:mt-7{margin-top:112px}.lg\:p-7{padding:112px}.lg\:mt-8{margin-top:128px}.lg\:p-8{padding:128px}}@media (min-width:1280px){.xl\:mt-1{margin-top:16px}.xl\:p-1{padding:16px}.xl\:mt-2{margin-top:32px}.xl\:p-2{padding:32px}.xl\:mt-3{margin-top:48px}.xl\:p-3{padding:48px}.xl\:mt-4{margin-top:64px}.xl\:p-4{padding:64px}.xl\:mt-5{margin-top:80px}.xl\:p-5{padding:80px}.xl\:mt-6{margin-top:96px}.xl\:p-6{padding:96px}.xl\:mt-7{margin-top:112px}.xl\:p-7{padding:112px}.xl\:mt-8{margin-top:128px}.xl\:p-8{padding:128px}}.btn{border-radius:6px;cursor:pointer;display:inline-block;font-weight:600;padding:.5rem 1rem;transition:background var(--transition-duration) var(--transition-type),color var(--transition-duration) var(--transition-type)}.btn-primary{background:var(--color-primary);color:#fff}.btn-success{background:var(--color-success);color:#000}.btn-warning{background:var(--color-warning);color:#000}.btn-danger{background:var(--color-danger);color:#fff}.btn:hover{filter:brightness(1.1)}.card{background:#fff;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.1);padding:1rem}.card-title{font-family:var(--font-headlines);font-size:1.25rem;margin-bottom:.5rem}.card-content{line-height:1.4}.alert{border-radius:6px;font-weight:500;margin:.5rem 0;padding:.75rem 1rem}.alert-primary{background:var(--color-primary-light);color:var(--color-primary-dark)}.alert-success{background:var(--color-success-light);color:var(--color-success-dark)}.alert-warning{background:var(--color-warning-light);color:var(--color-warning-dark)}.alert-danger{background:var(--color-danger-light);color:var(--color-danger-dark)}.flex{display:flex}.inline-flex{display:inline-flex}.flex-col{flex-direction:column}.flex-row{flex-direction:row}.justify-start{justify-content:flex-start}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.justify-end{justify-content:flex-end}.items-start{align-items:flex-start}.items-center{align-items:center}.items-end{align-items:flex-end}.gap-xs{gap:calc(var(--spacing-base)*.25)}.gap-sm{gap:calc(var(--spacing-base)*.5)}.gap-md{gap:var(--spacing-base)}.gap-lg{gap:calc(var(--spacing-base)*1.5)}.gap-xl{gap:calc(var(--spacing-base)*2)}.mt-1{margin-top:var(--spacing-base)}.mb-1{margin-bottom:var(--spacing-base)}.ml-1{margin-left:var(--spacing-base)}.mr-1{margin-right:var(--spacing-base)}.p-1{padding:var(--spacing-base)}.px-1{padding-left:var(--spacing-base);padding-right:var(--spacing-base)}.py-1{padding-bottom:var(--spacing-base);padding-top:var(--spacing-base)}.text-primary{color:var(--color-primary)}.text-success{color:var(--color-success)}.text-warning{color:var(--color-warning)}.text-danger{color:var(--color-danger)}.bg-primary{background:var(--color-primary)}.bg-success{background:var(--color-success)}.bg-warning{background:var(--color-warning)}.bg-danger{background:var(--color-danger)}.img-cover{height:100%;-o-object-fit:cover;object-fit:cover;width:100%}.img-contain{height:100%;-o-object-fit:contain;object-fit:contain;width:100%}.img-rounded{border-radius:8px}.img-circle{border-radius:50%}
+|------------------------------------------------------------------------|
+
+Directory : generators/
+Path : .\generators
+
+|------------------------------------------------------------------------|
+
+File : colors.js
+Path : .\generators\colors.js
+Weight : 1.29ko
+
+import { hexToRgb, rgbToHex, clamp } from './helpers.js';
+
+export function adjustLuminosity(hex, percent) {
+  const [r, g, b] = hexToRgb(hex);
+  const factor = 1 + percent / 100;
+  return rgbToHex(clamp(r * factor), clamp(g * factor), clamp(b * factor));
+}
+
+export function generateColorRootVars(colors, namePrefix = '') {
+  let css = ':root {\n';
+  for (const [key, value] of Object.entries(colors)) {
+    css += `  --${namePrefix}${key}: ${value};\n`;
+    css += `  --${namePrefix}${key}-light: ${adjustLuminosity(value, 15)};\n`;
+    css += `  --${namePrefix}${key}-dark: ${adjustLuminosity(value, -15)};\n`;
+  }
+  css += '}\n\n';
+  return css;
+}
+
+export function generateColorUtilities(colors) {
+  let css = '';
+  for (const key of Object.keys(colors)) {
+    css += `.text-${key} { color: var(--${key}) !important; }\n`;
+    css += `.bg-${key} { background-color: var(--${key}) !important; }\n`;
+    css += `.border-${key} { border-color: var(--${key}) !important; }\n`;
+  }
+  css += '\n';
+  return css;
+}
+
+export function generateDarkModeBlock(colors) {
+  let css = '.dark-mode, .dark {\n  --in-dark: 1;\n}\n\n';
+  css += '.dark :root {\n';
+  for (const [k, v] of Object.entries(colors)) {
+    css += `  --${k}: ${adjustLuminosity(v, -15)};\n`;
+  }
+  css += '}\n\n';
+  return css;
+}
+|------------------------------------------------------------------------|
+
+File : helpers.js
+Path : .\generators\helpers.js
+Weight : 0.44ko
+
+export function hexToRgb(hex) {
+  const h = hex.replace('#', '');
+  const bigint = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+  return [(bigint >> 16) & 255, (bigint >> 8) & 255, bigint & 255];
+}
+
+export function rgbToHex(r, g, b) {
+  return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
+export function clamp(v, a = 0, b = 255) {
+  return Math.max(a, Math.min(b, Math.round(v)));
+}
+|------------------------------------------------------------------------|
+
+File : layout.js
+Path : .\generators\layout.js
+Weight : 0.89ko
+
+export function generateContainer(containerWidth) {
+  return `.container {\n  max-width: ${containerWidth};\n  margin-left: auto;\n  margin-right: auto;\n  width: 100%;\n  padding-left: 1rem;\n  padding-right: 1rem;\n}\n\n`;
+}
+
+export function generateGrid(cols = 12) {
+  let css = '.row { display: flex; flex-wrap: wrap; }\n\n';
+  for (let i = 1; i <= cols; i++) {
+    const pct = (i / cols) * 100;
+    css += `.col-${i} { flex: 0 0 ${pct}%; max-width: ${pct}%; }\n`;
+  }
+  css += '\n';
+  return css;
+}
+
+export function generateBreakpointsGrid(cols, breakpoints) {
+  let css = '';
+  for (const [key, value] of Object.entries(breakpoints)) {
+    css += `@media (min-width: ${value}) {\n`;
+    for (let i = 1; i <= cols; i++) {
+      const pct = (i / cols) * 100;
+      css += `  .${key}\\:col-${i} { flex: 0 0 ${pct}%; max-width: ${pct}%; }\n`;
+    }
+    css += '}\n\n';
+  }
+  return css;
+}
+|------------------------------------------------------------------------|
+
+File : spacing.js
+Path : .\generators\spacing.js
+Weight : 0.98ko
+
+export function generateSpacingUtilities(baseUnit, steps = 8, breakpoints = {}) {
+  const unitValue = parseFloat(baseUnit);
+  const unitSuffix = baseUnit.replace(String(unitValue), '') || 'px';
+  let css = '';
+
+  for (let i = 1; i <= steps; i++) {
+    const value = unitValue * i;
+    css += `.mt-${i} { margin-top: ${value}${unitSuffix}; }\n`;
+    css += `.mb-${i} { margin-bottom: ${value}${unitSuffix}; }\n`;
+    css += `.ml-${i} { margin-left: ${value}${unitSuffix}; }\n`;
+    css += `.mr-${i} { margin-right: ${value}${unitSuffix}; }\n`;
+    css += `.p-${i} { padding: ${value}${unitSuffix}; }\n`;
+  }
+
+  for (const [bk, val] of Object.entries(breakpoints)) {
+    css += `@media (min-width: ${val}) {\n`;
+    for (let i = 1; i <= steps; i++) {
+      const value = unitValue * i;
+      css += `  .${bk}\\:mt-${i} { margin-top: ${value}${unitSuffix}; }\n`;
+      css += `  .${bk}\\:p-${i} { padding: ${value}${unitSuffix}; }\n`;
+    }
+    css += '}\n\n';
+  }
+
+  return css;
+}
+|------------------------------------------------------------------------|
+
+File : typography.js
+Path : .\generators\typography.js
+Weight : 0.29ko
+
+export function generateTypography(typography, spacing) {
+  const baseLine = parseFloat(String(spacing?.ratioLineHeight || '1'));
+  return `body {\n  font-family: ${typography.main};\n  line-height: ${baseLine};\n}\n\nh1,h2,h3,h4,h5,h6 {\n  font-family: ${typography.headlines};\n}\n\n`;
+}
+|------------------------------------------------------------------------|
+
+File : plugo.config.js
+Path : .\plugo.config.js
+Weight : 0.89ko
+
+const config = {
+    darkMode: false,
+    theme: {
+        colors: {
+            primary: '#6e52f7',
+            success: '#78ffcb',
+            warning: '#ffdb63',
+            danger: '#ff5e78'
+        },
+        typography: {
+            main: 'Arial, sans-serif',
+            headlines: 'Verdana, sans-serif'
+        },
+        layout: {
+            container: '900px',
+            cols: 12,
+            breakpoints: {
+                sm: '500px',
+                md: '768px',
+                lg: '1024px',
+                xl: '1280px',
+            }
+        },
+        spacing: {
+            baseUnit: '16px',
+            ratioLineHeight: '1.25',
+        },
+        transition: {
+            duration: '300ms',
+            type: 'ease'
+        }
+    },
+    components: ['button', 'card', 'alert'],
+    utilities: ['flex', 'spacing', 'color', 'image']
+}
+
+export default config;
+|------------------------------------------------------------------------|
+
+Directory : src/
+Path : .\src
+
+|------------------------------------------------------------------------|
+
+Directory : base/
+Path : .\src\base
+
+|------------------------------------------------------------------------|
+
+File : all.css
+Path : .\src\base\all.css
+Weight : 0.07ko
+
+@import '_reset.css';
+@import '_typographie.css';
+@import '_base.css';
+|------------------------------------------------------------------------|
+
+File : _base.css
+Path : .\src\base\_base.css
+Weight : 0.2ko
+
+.container {
+  max-width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+
+.hidden { display: none !important; }
+.visible { display: block !important; }
+|------------------------------------------------------------------------|
+
+File : _reset.css
+Path : .\src\base\_reset.css
+Weight : 0.64ko
+
+:root {
+	--background-color: var(--light-2);
+	--text-color: var(--dark-2);
+}
+
+[data-theme="dark"] {
+    --background-color: var(--dark-2);
+	--text-color: var(--light-2);
+}
+
+::selection {
+	background-color: var(--primary);
+	color: var(--primary-contrast);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+	font-family: var(--typography-main), sans-serif;
+	transition: all var(--transition-type) var(--transition-duration);
+	appearance: none;
+}
+
+html {
+	scroll-behavior: smooth;
+}
+
+body {
+	background-color: var(--background-color);
+	color: var(--text-color);
+	font-size: var(--base-unit);
+}
+|------------------------------------------------------------------------|
+
+File : _typographie.css
+Path : .\src\base\_typographie.css
+Weight : 1.84ko
+
+:root {
+	--link-color: var(--primary);
+	--p-size: var(--base-unit);
+	--p-line-height: calc(var(--p-size) * var(--ratio-line-height));
+	--p-weight: 500;
+	--h1-size: calc(var(--base-unit) * 3);
+	--h1-line-height: calc(var(--h1-size) * var(--ratio-line-height));
+	--h1-weight: 900;
+	--h2-size: calc(var(--base-unit) * 2.25);
+	--h2-line-height: calc(var(--h2-size) * var(--ratio-line-height));
+	--h2-weight: 700;
+	--h3-size: calc(var(--base-unit) * 1.625);
+	--h3-line-height: calc(var(--h3-size) * var(--ratio-line-height));
+	--h3-weight: 600;
+	--h4-size: calc(var(--base-unit) * 1.5);
+	--h4-line-height: calc(var(--h4-size) * var(--ratio-line-height));
+	--h4-weight: 600;
+	--h5-size: calc(var(--base-unit) * 1.375);
+	--h5-line-height: calc(var(--h5-size) * var(--ratio-line-height));
+	--h5-weight: 500;
+	--h6-size: calc(var(--base-unit) * 1.25);
+	--h6-line-height: calc(var(--h6-size) * var(--ratio-line-height));
+	--h6-weight: 500;
+}
+
+p {
+	font-size: var(--p-size);
+	line-height: var(--p-line-height);
+	font-weight: var(--p-weight);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+	font-family: var(--typography-headlines), sans-serif;
+}
+
+h1 {
+	font-size: var(--h1-size);
+	line-height: var(--h1-line-height);
+	font-weight: var(--h1-weight);
+}
+
+h2 {
+	font-size: var(--h2-size);
+	line-height: var(--h2-line-height);
+	font-weight: var(--h2-weight);
+}
+
+h3 {
+	font-size: var(--h3-size);
+	line-height: var(--h3-line-height);
+	font-weight: var(--h3-weight);
+}
+
+h4 {
+	font-size: var(--h4-size);
+	line-height: var(--h4-line-height);
+	font-weight: var(--h4-weight);
+}
+
+h5 {
+	font-size: var(--h5-size);
+	line-height: var(--h5-line-height);
+	font-weight: var(--h5-weight);
+}
+
+h6 {
+	font-size: var(--h6-size);
+	line-height: var(--h6-line-height);
+	font-weight: var(--h6-weight);
+}
+
+a {
+	color: var(--link-color);
+	text-decoration: none;
+}
+|------------------------------------------------------------------------|
+
+Directory : components/
+Path : .\src\components
+
+|------------------------------------------------------------------------|
+
+File : all.css
+Path : .\src\components\all.css
+Weight : 0.07ko
+
+@import '_alert.css';
+@import '_button.css';
+@import '_card.css';
+|------------------------------------------------------------------------|
+
+File : _alert.css
+Path : .\src\components\_alert.css
+Weight : 0.79ko
+
+:root {
+	--alert-color: var(--dark-2);
+	--alert-color-contrast: var(--light-2);
+}
+
+[data-theme="dark"] {
+    --alert-color: var(--light-2);
+	--alert-color-contrast: var(--dark-2);
+}
+
+
+.alert {
+	padding: calc(var(--base-unit) * 1.5);
+	border-radius: calc(var(--base-unit) / 2);
+	background-color: var(--alert-color);
+	color: var(--alert-color-contrast);
+}
+
+.alert.is-primary {
+	--alert-color: var(--primary);
+	--alert-color-contrast: var(--primary-contrast);
+}
+
+.alert.is-success {
+	--alert-color: var(--success);
+	--alert-color-contrast: var(--success-contrast);
+}
+
+.alert.is-warning {
+	--alert-color: var(--warning);
+	--alert-color-contrast: var(--warning-contrast);
+}
+
+.alert.is-danger {
+	--alert-color: var(--danger);
+	--alert-color-contrast: var(--danger-contrast);
+}
+|------------------------------------------------------------------------|
+
+File : _button.css
+Path : .\src\components\_button.css
+Weight : 1.13ko
+
+:root {
+	--btn-color: var(--dark-2);
+	--btn-color-contrast: var(--light-2);
+}
+
+[data-theme="dark"] {
+    --btn-color: var(--light-2);
+	--btn-color-contrast: var(--dark-2);
+}
+
+.btn {
+	border-radius: calc(var(--base-unit) / 4);
+	background-color: var(--btn-color);
+	color: var(--btn-color-contrast);
+	cursor: pointer;
+	display: inline-block;
+	padding: calc(var(--base-unit) * 0.625) calc(var(--base-unit) * 1);
+	border-style: solid;
+	border-width: 1px;
+	border-color: var(--btn-color);
+	outline: none;
+}
+
+.btn.is-outline {
+	color: var(--btn-color);
+	border-color: var(--btn-color);
+	background-color: transparent;
+}
+
+.btn.is-outline:hover {
+	color: var(--btn-color-contrast);
+	background-color: var(--btn-color);
+}
+
+.btn.is-primary {
+	--btn-color: var(--primary);
+	--btn-color-contrast: var(--primary-contrast);
+}
+
+.btn.is-success {
+	--btn-color: var(--success);
+	--btn-color-contrast: var(--success-contrast);
+}
+
+.btn.is-warning {
+	--btn-color: var(--warning);
+	--btn-color-contrast: var(--warning-contrast);
+}
+
+.btn.is-danger {
+	--btn-color: var(--danger);
+	--btn-color-contrast: var(--danger-contrast);
+}
+|------------------------------------------------------------------------|
+
+File : _card.css
+Path : .\src\components\_card.css
+Weight : 1.67ko
+
+:root {
+	--card-color-background: var(--light-3);
+	--card-color-text: var(--dark-2);
+}
+
+[data-theme="dark"] {
+	--card-color-background: var(--dark-3);
+	--card-color-text: var(--light-2);
+}
+
+.card {
+	background-color: var(--card-color-background);
+	color: var(--card-color-text);
+	border-radius: calc(var(--base-unit) / 2);
+	display: flex;
+	overflow: hidden;
+}
+
+.card:not(.is-inline) {
+	flex-direction: column;
+}
+
+.card-header {
+	overflow: hidden;
+}
+
+.card-header > img {
+	display: block;
+	width: 100%;
+}
+
+.card:hover .card-header > img {
+	transform: scale(1.1);
+}
+
+.card-body {
+	padding: calc(var(--base-unit) * 1.5);
+	display: flex;
+	flex-direction: column;
+	gap: var(--base-unit);
+	align-items: flex-start;
+}
+
+.card-title {
+	font-size: calc(var(--base-unit) * 1.375);
+	line-height: calc(calc(var(--base-unit) * 1.375) * var(--ratio-line-height));
+	font-weight: 700;
+}
+
+.card-description {
+	font-size: var(--base-unit);
+	line-height: calc(var(--base-unit) * var(--ratio-line-height));
+	font-weight: 400;
+}
+
+.card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: calc(var(--base-unit) / 2);
+	align-items: center;
+}
+
+.card.is-inline {
+	flex-direction: row;
+}
+
+.card.is-inline .card-header {
+  max-width: 25%;
+}
+
+.card.is-inline .card-header > img {
+	height: 100%;
+	object-fit: cover;
+}
+
+.card.is-inline .card-header.is-1\/2 {
+	max-width: calc(100% / 2);
+}
+
+.card.is-inline .card-header.is-1\/3 {
+	max-width: calc(100% / 3);
+}
+
+.card.is-inline .card-header.is-1\/4 {
+	max-width: calc(100% / 4);
+}
+
+.card.is-inline .card-header.is-1\/5 {
+	max-width: calc(100% / 5);
+}
+
+.card.is-inline .card-body {
+	align-self: center;
+}
+|------------------------------------------------------------------------|
+
+File : config.css
+Path : .\src\config.css
+Weight : 0.84ko
+
+:root {
+
+	/* ⚪ LIGHT */
+	--light-3: hsl(0, 0%, 100%);
+	--light-2: hsl(0, 0%, 96%);
+	--light-1: hsl(0, 0%, 92%);
+	--light-contrast: var(--dark-2);
+
+	/* ⚫ DARK */
+	--dark-1: hsl(240, 17%, 26%);
+	--dark-2: hsl(240, 17%, 22%);
+	--dark-3: hsl(240, 17%, 18%);
+	--dark-contrast: var(--light-2);
+
+	/* ✨ PRIMARY */
+	--primary: #6e52f7;
+	--primary-contrast: var(--light-2);
+
+	/* ✅ SUCCESS */
+	--success: #78ffcb;
+	--success-contrast: var(--dark-2);
+
+	/* ⚠️ WARNING */
+	--warning: #ffdb63;
+	--warning-contrast: var(--dark-2);
+
+	/* ❌ DANGER */
+	--danger: #ff5e78;
+	--danger-contrast: var(--light-2);
+
+	--typography-main: Arial, sans-serif;
+	--typography-headlines: Verdana, sans-serif;
+	--base-unit: 16px;
+	--ratio-line-height: 1.25;
+
+	--max-width: 900px;
+
+	--transition-duration: 300ms;
+	--transition-type: ease;
+
+}
+
+|------------------------------------------------------------------------|
+
+Directory : utilities/
+Path : .\src\utilities
+
+|------------------------------------------------------------------------|
+
+File : all.css
+Path : .\src\utilities\all.css
+Weight : 0.11ko
+
+@import '_color.css';
+@import '_flex.css';
+@import '_image.css';
+@import '_size.css';
+@import '_spacing.css';
+
+|------------------------------------------------------------------------|
+
+File : _color.css
+Path : .\src\utilities\_color.css
+Weight : 0.38ko
+
+.text-primary { color: var(--color-primary); }
+.text-success { color: var(--color-success); }
+.text-warning { color: var(--color-warning); }
+.text-danger  { color: var(--color-danger); }
+
+.bg-primary { background: var(--color-primary); }
+.bg-success { background: var(--color-success); }
+.bg-warning { background: var(--color-warning); }
+.bg-danger  { background: var(--color-danger); }
+|------------------------------------------------------------------------|
+
+File : _flex.css
+Path : .\src\utilities\_flex.css
+Weight : 4.56ko
+
+.flex { display: flex; }
+.flex-row { flex-direction: row; }
+.flex-col { flex-direction: column; }
+.flex-wrap { flex-wrap: wrap; }
+.flex-nowrap { flex-wrap: nowrap; }
+.justify-start { justify-content: flex-start; }
+.justify-center { justify-content: center; }
+.justify-end { justify-content: flex-end; }
+.justify-space-between { justify-content: space-between; }
+.justify-space-around { justify-content: space-around; }
+.justify-space-evenly { justify-content: space-evenly; }
+.items-start { align-items: flex-start; }
+.items-center { align-items: center; }
+.items-end { align-items: flex-end; }
+.items-stretch { align-items: stretch; }
+.items-baseline { align-items: baseline; }
+.grow-0 { flex-grow: 0; }
+.grow-1 { flex-grow: 1; }
+.shrink-0 { flex-shrink: 0; }
+.shrink-1 { flex-shrink: 1; }
+
+@media (min-width: 576px) {
+  .sm\:flex { display: flex; }
+  .sm\:flex-row { flex-direction: row; }
+  .sm\:flex-col { flex-direction: column; }
+  .sm\:flex-wrap { flex-wrap: wrap; }
+  .sm\:flex-nowrap { flex-wrap: nowrap; }
+  .sm\:justify-start { justify-content: flex-start; }
+  .sm\:justify-center { justify-content: center; }
+  .sm\:justify-end { justify-content: flex-end; }
+  .sm\:justify-space-between { justify-content: space-between; }
+  .sm\:justify-space-around { justify-content: space-around; }
+  .sm\:justify-space-evenly { justify-content: space-evenly; }
+  .sm\:items-start { align-items: flex-start; }
+  .sm\:items-center { align-items: center; }
+  .sm\:items-end { align-items: flex-end; }
+  .sm\:items-stretch { align-items: stretch; }
+  .sm\:items-baseline { align-items: baseline; }
+  .sm\:grow-0 { flex-grow: 0; }
+  .sm\:grow-1 { flex-grow: 1; }
+  .sm\:shrink-0 { flex-shrink: 0; }
+  .sm\:shrink-1 { flex-shrink: 1; }
+}
+
+@media (min-width: 768px) {
+  .md\:flex { display: flex; }
+  .md\:flex-row { flex-direction: row; }
+  .md\:flex-col { flex-direction: column; }
+  .md\:flex-wrap { flex-wrap: wrap; }
+  .md\:flex-nowrap { flex-wrap: nowrap; }
+  .md\:justify-start { justify-content: flex-start; }
+  .md\:justify-center { justify-content: center; }
+  .md\:justify-end { justify-content: flex-end; }
+  .md\:justify-space-between { justify-content: space-between; }
+  .md\:justify-space-around { justify-content: space-around; }
+  .md\:justify-space-evenly { justify-content: space-evenly; }
+  .md\:items-start { align-items: flex-start; }
+  .md\:items-center { align-items: center; }
+  .md\:items-end { align-items: flex-end; }
+  .md\:items-stretch { align-items: stretch; }
+  .md\:items-baseline { align-items: baseline; }
+  .md\:grow-0 { flex-grow: 0; }
+  .md\:grow-1 { flex-grow: 1; }
+  .md\:shrink-0 { flex-shrink: 0; }
+  .md\:shrink-1 { flex-shrink: 1; }
+}
+
+@media (min-width: 992px) {
+  .lg\:flex { display: flex; }
+  .lg\:flex-row { flex-direction: row; }
+  .lg\:flex-col { flex-direction: column; }
+  .lg\:flex-wrap { flex-wrap: wrap; }
+  .lg\:flex-nowrap { flex-wrap: nowrap; }
+  .lg\:justify-start { justify-content: flex-start; }
+  .lg\:justify-center { justify-content: center; }
+  .lg\:justify-end { justify-content: flex-end; }
+  .lg\:justify-space-between { justify-content: space-between; }
+  .lg\:justify-space-around { justify-content: space-around; }
+  .lg\:justify-space-evenly { justify-content: space-evenly; }
+  .lg\:items-start { align-items: flex-start; }
+  .lg\:items-center { align-items: center; }
+  .lg\:items-end { align-items: flex-end; }
+  .lg\:items-stretch { align-items: stretch; }
+  .lg\:items-baseline { align-items: baseline; }
+  .lg\:grow-0 { flex-grow: 0; }
+  .lg\:grow-1 { flex-grow: 1; }
+  .lg\:shrink-0 { flex-shrink: 0; }
+  .lg\:shrink-1 { flex-shrink: 1; }
+}
+
+@media (min-width: 1200px) {
+  .xl\:flex { display: flex; }
+  .xl\:flex-row { flex-direction: row; }
+  .xl\:flex-col { flex-direction: column; }
+  .xl\:flex-wrap { flex-wrap: wrap; }
+  .xl\:flex-nowrap { flex-wrap: nowrap; }
+  .xl\:justify-start { justify-content: flex-start; }
+  .xl\:justify-center { justify-content: center; }
+  .xl\:justify-end { justify-content: flex-end; }
+  .xl\:justify-space-between { justify-content: space-between; }
+  .xl\:justify-space-around { justify-content: space-around; }
+  .xl\:justify-space-evenly { justify-content: space-evenly; }
+  .xl\:items-start { align-items: flex-start; }
+  .xl\:items-center { align-items: center; }
+  .xl\:items-end { align-items: flex-end; }
+  .xl\:items-stretch { align-items: stretch; }
+  .xl\:items-baseline { align-items: baseline; }
+  .xl\:grow-0 { flex-grow: 0; }
+  .xl\:grow-1 { flex-grow: 1; }
+  .xl\:shrink-0 { flex-shrink: 0; }
+  .xl\:shrink-1 { flex-shrink: 1; }
+}
+|------------------------------------------------------------------------|
+
+File : _image.css
+Path : .\src\utilities\_image.css
+Weight : 0.24ko
+
+.img-square { border-radius: 0px; }
+.img-rounded { border-radius: calc(var(--base-unit) / 2); }
+.img-circle { border-radius: 1000px; }
+
+.img-full { width: 100%; }
+
+.img-grayscale { filter: grayscale(100%); }
+.img-sepia { filter: sepia(100%); }
+|------------------------------------------------------------------------|
+
+File : _size.css
+Path : .\src\utilities\_size.css
+Weight : 0.38ko
+
+/* Width */
+.w-full { width: 100%; }
+.w-half { width: 50%; }
+.w-third { width: 33.333%; }
+.w-quarter { width: 25%; }
+
+.w-screen { width: 100vw; }
+
+/* Height */
+.h-full { height: 100%; }
+.h-screen { height: 100vh; }
+
+/* Max-width helpers */
+.max-w-sm { max-width: 500px; }
+.max-w-md { max-width: 768px; }
+.max-w-lg { max-width: 1024px; }
+.max-w-xl { max-width: 1280px; }
+|------------------------------------------------------------------------|
+
+File : _spacing.css
+Path : .\src\utilities\_spacing.css
+Weight : 7.15ko
+
+/* GAPS */
+:root {
+	--spacing-ratio: 2;
+}
+
+.g-- { gap: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.g- { gap: calc(var(--base-unit) / var(--spacing-ratio)); }
+.g { gap: var(--base-unit); }
+.g\+ { gap: calc(var(--base-unit) * var(--spacing-ratio)); }
+.g\+\+ { gap: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.g-row-- { row-gap: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.g-row- { row-gap: calc(var(--base-unit) / var(--spacing-ratio)); }
+.g-row { row-gap: var(--base-unit); }
+.g-row\+ { row-gap: calc(var(--base-unit) * var(--spacing-ratio)); }
+.g-row\+\+ { row-gap: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.g-col-- { column-gap: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.g-col- { column-gap: calc(var(--base-unit) / var(--spacing-ratio)); }
+.g-col { column-gap: var(--base-unit); }
+.g-col\+ { column-gap: calc(var(--base-unit) * var(--spacing-ratio)); }
+.g-col\+\+ { column-gap: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+/* MARGINS */
+.m-- { margin: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.m- { margin: calc(var(--base-unit) / var(--spacing-ratio)); }
+.m { margin: var(--base-unit); }
+.m\+ { margin: calc(var(--base-unit) * var(--spacing-ratio)); }
+.m\+\+ { margin: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.mx-- { 
+  margin-left: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); 
+  margin-right: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); 
+}
+.mx- { 
+  margin-left: calc(var(--base-unit) / var(--spacing-ratio)); 
+  margin-right: calc(var(--base-unit) / var(--spacing-ratio)); 
+}
+.mx { 
+  margin-left: var(--base-unit); 
+  margin-right: var(--base-unit); 
+}
+.mx\+ { 
+  margin-left: calc(var(--base-unit) * var(--spacing-ratio)); 
+  margin-right: calc(var(--base-unit) * var(--spacing-ratio)); 
+}
+.mx\+\+ { 
+  margin-left: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); 
+  margin-right: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); 
+}
+
+.my-- { 
+  margin-top: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); 
+  margin-bottom: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); 
+}
+.my- { 
+  margin-top: calc(var(--base-unit) / var(--spacing-ratio)); 
+  margin-bottom: calc(var(--base-unit) / var(--spacing-ratio)); 
+}
+.my { 
+  margin-top: var(--base-unit); 
+  margin-bottom: var(--base-unit); 
+}
+.my\+ { 
+  margin-top: calc(var(--base-unit) * var(--spacing-ratio)); 
+  margin-bottom: calc(var(--base-unit) * var(--spacing-ratio)); 
+}
+.my\+\+ { 
+  margin-top: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); 
+  margin-bottom: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); 
+}
+
+.mt-- { margin-top: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.mt- { margin-top: calc(var(--base-unit) / var(--spacing-ratio)); }
+.mt { margin-top: var(--base-unit); }
+.mt\+ { margin-top: calc(var(--base-unit) * var(--spacing-ratio)); }
+.mt\+\+ { margin-top: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.mb-- { margin-bottom: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.mb- { margin-bottom: calc(var(--base-unit) / var(--spacing-ratio)); }
+.mb { margin-bottom: var(--base-unit); }
+.mb\+ { margin-bottom: calc(var(--base-unit) * var(--spacing-ratio)); }
+.mb\+\+ { margin-bottom: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.ml-- { margin-left: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.ml- { margin-left: calc(var(--base-unit) / var(--spacing-ratio)); }
+.ml { margin-left: var(--base-unit); }
+.ml\+ { margin-left: calc(var(--base-unit) * var(--spacing-ratio)); }
+.ml\+\+ { margin-left: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.mr-- { margin-right: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.mr- { margin-right: calc(var(--base-unit) / var(--spacing-ratio)); }
+.mr { margin-right: var(--base-unit); }
+.mr\+ { margin-right: calc(var(--base-unit) * var(--spacing-ratio)); }
+.mr\+\+ { margin-right: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+
+/* PADDINGS */
+.p-- { padding: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.p- { padding: calc(var(--base-unit) / var(--spacing-ratio)); }
+.p { padding: var(--base-unit); }
+.p\+ { padding: calc(var(--base-unit) * var(--spacing-ratio)); }
+.p\+\+ { padding: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.px-- { 
+  padding-left: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); 
+  padding-right: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); 
+}
+.px- { 
+  padding-left: calc(var(--base-unit) / var(--spacing-ratio)); 
+  padding-right: calc(var(--base-unit) / var(--spacing-ratio)); 
+}
+.px { 
+  padding-left: var(--base-unit); 
+  padding-right: var(--base-unit); 
+}
+.px\+ { 
+  padding-left: calc(var(--base-unit) * var(--spacing-ratio)); 
+  padding-right: calc(var(--base-unit) * var(--spacing-ratio)); 
+}
+.px\+\+ { 
+  padding-left: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); 
+  padding-right: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); 
+}
+
+.py-- { 
+  padding-top: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); 
+  padding-bottom: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); 
+}
+.py- { 
+  padding-top: calc(var(--base-unit) / var(--spacing-ratio)); 
+  padding-bottom: calc(var(--base-unit) / var(--spacing-ratio)); 
+}
+.py { 
+  padding-top: var(--base-unit); 
+  padding-bottom: var(--base-unit); 
+}
+.py\+ { 
+  padding-top: calc(var(--base-unit) * var(--spacing-ratio)); 
+  padding-bottom: calc(var(--base-unit) * var(--spacing-ratio)); 
+}
+.py\+\+ { 
+  padding-top: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); 
+  padding-bottom: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); 
+}
+
+.pt-- { padding-top: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.pt- { padding-top: calc(var(--base-unit) / var(--spacing-ratio)); }
+.pt { padding-top: var(--base-unit); }
+.pt\+ { padding-top: calc(var(--base-unit) * var(--spacing-ratio)); }
+.pt\+\+ { padding-top: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.pb-- { padding-bottom: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.pb- { padding-bottom: calc(var(--base-unit) / var(--spacing-ratio)); }
+.pb { padding-bottom: var(--base-unit); }
+.pb\+ { padding-bottom: calc(var(--base-unit) * var(--spacing-ratio)); }
+.pb\+\+ { padding-bottom: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.pl-- { padding-left: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.pl- { padding-left: calc(var(--base-unit) / var(--spacing-ratio)); }
+.pl { padding-left: var(--base-unit); }
+.pl\+ { padding-left: calc(var(--base-unit) * var(--spacing-ratio)); }
+.pl\+\+ { padding-left: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+
+.pr-- { padding-right: calc(var(--base-unit) / calc(var(--spacing-ratio) * 2)); }
+.pr- { padding-right: calc(var(--base-unit) / var(--spacing-ratio)); }
+.pr { padding-right: var(--base-unit); }
+.pr\+ { padding-right: calc(var(--base-unit) * var(--spacing-ratio)); }
+.pr\+\+ { padding-right: calc(var(--base-unit) * calc(var(--spacing-ratio) * 2)); }
+|------------------------------------------------------------------------|
+
+File : test.html
+Path : .\test.html
+Weight : 1.85ko
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Plugo CSS Test</title>
+  <link rel="stylesheet" href="./dist/plugo.css">
+  <style>
+    body { padding: 2rem; }
+    .card { border: 1px solid #ccc; padding: 1rem; margin-bottom: 1rem; border-radius: 8px; }
+    .alert { padding: 1rem; border-radius: 4px; margin-bottom: 1rem; }
+    .alert-success { background-color: var(--success-light); color: #000; }
+    .alert-warning { background-color: var(--warning-light); color: #000; }
+    .alert-danger { background-color: var(--danger-light); color: #fff; }
+  </style>
+</head>
+<body>
+
+<h1>Test Plugo CSS Framework</h1>
+
+<section class="container">
+
+  <h2>Colors</h2>
+  <div class="flex gap-2">
+    <div class="bg-primary p-4 text-white">Primary</div>
+    <div class="bg-success p-4 text-black">Success</div>
+    <div class="bg-warning p-4 text-black">Warning</div>
+    <div class="bg-danger p-4 text-white">Danger</div>
+  </div>
+
+  <h2>Typography</h2>
+  <p>This is normal text using the main font.</p>
+  <h1>Heading 1 - Headlines Font</h1>
+  <h2>Heading 2</h2>
+
+  <h2>Grid / Layout</h2>
+  <div class="row">
+    <div class="col-6 bg-primary p-4 text-white">col-6</div>
+    <div class="col-6 bg-success p-4 text-black">col-6</div>
+  </div>
+
+  <h2>Spacing Utilities</h2>
+  <div class="p-2 mb-4 bg-warning">Padding 2, Margin bottom 4</div>
+
+  <h2>Components</h2>
+  <button class="btn">Button</button>
+  <div class="card">This is a card component.</div>
+  <div class="alert alert-success">Success alert</div>
+  <div class="alert alert-warning">Warning alert</div>
+  <div class="alert alert-danger">Danger alert</div>
+
+  <h2>Utilities</h2>
+  <div class="flex gap-2">
+    <div class="p-2 bg-primary text-white">Flex Item 1</div>
+    <div class="p-2 bg-success text-white">Flex Item 2</div>
+  </div>
+
+</section>
+
+</body>
+</html>
+
+|------------------------------------------------------------------------|
+
+File : test.js
+Path : .\test.js
+Weight : 1.22ko
+
+import fs from 'fs';
+import path from 'path';
+
+const DIST_DIR = path.join(process.cwd(), 'dist');
+const CSS_FILE = path.join(DIST_DIR, 'plugo.css');
+
+if (!fs.existsSync(CSS_FILE)) {
+  console.error('plugo.css not found. Run build first.');
+  process.exit(1);
+}
+
+const cssContent = fs.readFileSync(CSS_FILE, 'utf-8');
+
+// --- Classes à tester
+const testClasses = [
+  // Colors
+  'text-primary', 'bg-primary', 'border-primary',
+  'text-success', 'bg-success', 'border-success',
+  'text-warning', 'bg-warning', 'border-warning',
+  'text-danger', 'bg-danger', 'border-danger',
+
+  // Spacing
+  'mt-1', 'mb-4', 'p-2',
+
+  // Grid
+  'row', 'col-6',
+
+  // Components
+  'btn', 'card', 'alert',
+
+  // Utilities
+  'flex'
+];
+
+// --- Test
+const results = testClasses.map(cls => {
+  const regex = new RegExp(`\\.${cls}\\b`);
+  return { class: cls, exists: regex.test(cssContent) };
+});
+
+// --- Rapport
+console.log('Plugo CSS Build Test Report:');
+results.forEach(r => {
+  console.log(`${r.exists ? '✅' : '❌'} ${r.class}`);
+});
+
+const missing = results.filter(r => !r.exists);
+if (missing.length) {
+  console.log(`\n❌ ${missing.length} classes missing!`);
+} else {
+  console.log('\n🎉 All classes found!');
+}
+
+|------------------------------------------------------------------------|
